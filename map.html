@@ -426,7 +426,8 @@
         · 小 2~5 / 大 7~10 → <b>×2</b>；中 6 → <b>×5</b><br>
         · 精确（无 6）：5·7 ×5，4·8 ×7，3·9 ×10，2·10 ×20<br>
         · 同数 1+1 ~ 5+5 → <b>×18</b>；不同数组合 → <b>×9</b><br>
-        · <b>每颗蛋 5% 金蛋</b>，N 颗 → <b>×2<sup>N</sup></b> 累乘；连续 9 期无金蛋则下期保底<br>
+        · 每颗蛋 5% 金蛋；本局首颗金蛋后追加 roll 5%，中了后续全变 <b>80%</b><br>
+        · N 颗金蛋 → <b>×2<sup>N</sup></b> 累乘；连续 9 期无金蛋则下期保底<br>
         · 连胜 N 期 → <b>×(1+0.1N)</b> 上限 ×2；断连清零，空押跳过<br>
         · 每期随机高亮一张卡，开奖前 10 秒揭晓，押中额外 <b>+50%</b><br>
         · 点卡片即押 <b>100 币</b>，可连点加注，<b>押注不可撤销</b><br>
@@ -811,11 +812,23 @@
   }
   function wait(ms){ return new Promise(function(r){ setTimeout(r,ms); }); }
 
-  // 每颗蛋独立 roll 5% 金蛋；返回布尔数组，长度 = 产蛋数
-  function rollEggs(count){
-    var flags=[];
-    for(var i=0;i<count;i++) flags.push(Math.random()<0.05);
-    return flags;
+  // 按产蛋顺序 roll：先 A 鸡逐颗、再 B 鸡逐颗。
+  // 本局第一颗金蛋出现后，额外 roll 5%；中了则后续所有蛋改用 80% 金蛋率。
+  function rollRoundEggs(a, b, forceFirst){
+    var res={A:[],B:[],hot:false,triggered:false,forced:false};
+    var p=0.05, firstSeen=false;
+    for(var i=0;i<a+b;i++){
+      var isGold;
+      if(forceFirst && i===0){ isGold=true; res.forced=true; }
+      else{ isGold=(Math.random()<p); }
+      if(i<a) res.A.push(isGold); else res.B.push(isGold);
+      if(isGold && !firstSeen){
+        firstSeen=true;
+        res.triggered=true;
+        if(Math.random()<0.05){ p=0.80; res.hot=true; }
+      }
+    }
+    return res;
   }
   function countGold(flags){
     var n=0;
@@ -844,14 +857,10 @@
     var a=1+Math.floor(Math.random()*5);
     var b=1+Math.floor(Math.random()*5);
     var total=a+b;
-    var eggsA=rollEggs(a), eggsB=rollEggs(b);
+    var rolled=rollRoundEggs(a,b,state.sinceGold>=9);
+    var eggsA=rolled.A, eggsB=rolled.B;
     var goldCount=countGold(eggsA)+countGold(eggsB);
-    var forcedGold=false;
-    if(state.sinceGold>=9 && goldCount===0){
-      if(eggsA.length) eggsA[0]=true; else eggsB[0]=true;
-      goldCount=1;
-      forcedGold=true;
-    }
+    var forcedGold=rolled.forced;
     var goldMult=Math.pow(2,goldCount);
 
     // 锁定注单：已扣款，清空界面
@@ -884,6 +893,7 @@
     el.countB.textContent=b+' 颗'+(gb?'（金 '+gb+'）':'');
     tone(760,.12,'triangle',.05);
     if(goldCount>0) goldSound();
+    if(rolled.hot) setTimeout(function(){ tone(1760,.2,'sine',.05); },200);
     await wait(700);
     el.henB.classList.remove('laying');
     el.totalNum.textContent=total;
@@ -894,7 +904,8 @@
     el.rangeTag.textContent=rangeName;
     el.rangeTag.classList.add('hit');
     if(goldCount>0){
-      el.goldBadge.textContent='🥚 金蛋 ×'+goldCount+' · 返奖 ×'+goldMult+(forcedGold?'（保底）':'');
+      el.goldBadge.textContent='🥚 金蛋 ×'+goldCount+' · 返奖 ×'+goldMult+
+        (rolled.hot?' 🔥连锁80%':'')+(forcedGold?'（保底）':'');
       el.goldBadge.classList.add('show');
     }
     el.phaseText.innerHTML='<span class="status-chip">已开奖</span><br><span style="font-size:12px">'+(RESULT_MS/1000)+' 秒后开下一期</span>';
