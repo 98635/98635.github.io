@@ -53,6 +53,7 @@
   .stat.coin .v{color:var(--gold-dark)}
   .stat.round .v{color:var(--ink)}
   .stat.timer .v{color:var(--red)}
+  .stat.streak .v{color:#e0662c}
   .icon-btn{
     border:1px solid var(--line);background:#fff;border-radius:11px;
     padding:9px 12px;cursor:pointer;font-size:13px;color:var(--muted);
@@ -216,6 +217,27 @@
   .bet.win .bet-odds{background:var(--green)}
   .bet-prob{font-size:10px;color:#b4a894}
   .bet{cursor:pointer}
+  .bet.highlight{
+    border-color:#f0b429;
+    box-shadow:0 0 0 2px rgba(240,180,41,.4),0 0 18px rgba(255,200,60,.55);
+    animation:hlPulse .85s ease-in-out infinite;
+  }
+  @keyframes hlPulse{
+    50%{box-shadow:0 0 0 4px rgba(240,180,41,.5),0 0 26px rgba(255,200,60,.75)}
+  }
+  .hl-flag{
+    position:absolute;top:3px;left:4px;font-size:9px;font-weight:900;
+    color:#fff;background:#ef9f2e;border-radius:5px;padding:1px 5px;
+  }
+  .highlight-banner{
+    margin-top:12px;padding:10px 18px;border-radius:14px;text-align:center;
+    border:1px dashed var(--line);background:#fffdf8;
+    font-size:13px;color:var(--muted);
+  }
+  .highlight-banner.revealed{
+    background:linear-gradient(90deg,#fff6d8,#ffe9a8,#fff6d8);
+    border:1px solid #f0c34e;color:#8c5a00;font-weight:900;font-size:14px;
+  }
   .bet-amount{
     display:flex;align-items:center;justify-content:center;gap:3px;
     margin-top:7px;padding-top:6px;border-top:1px dashed var(--line);
@@ -288,6 +310,7 @@
     <div class="top-stats">
       <div class="stat coin"><div class="k">游戏币</div><div class="v"><svg class="coin-icon lg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#F7C948" stroke="#D98A1E" stroke-width="1.6"/><circle cx="12" cy="12" r="7" fill="none" stroke="#FFF0B8" stroke-width="1"/><text x="12" y="16.5" font-size="11" font-weight="900" text-anchor="middle" fill="#9A6500">¥</text></svg><span id="coins">10,000</span></div></div>
       <div class="stat round"><div class="k">本期</div><div class="v" id="roundNo">#1</div></div>
+      <div class="stat streak"><div class="k">连胜</div><div class="v" id="streak">—</div></div>
       <div class="stat timer"><div class="k">距开奖</div><div class="v" id="clock">1:00</div></div>
       <button class="icon-btn" id="soundBtn" title="音效开关">🔊 音效</button>
     </div>
@@ -369,6 +392,8 @@
     <div class="win-list" id="winList"><span style="font-size:12px;color:#b4a894">开奖后显示中奖明细</span></div>
   </div>
 
+  <div class="highlight-banner" id="highlightBanner">🎯 本期高亮卡将在开奖前 10 秒揭晓 · 押中额外返 50%</div>
+
   <div class="board">
     <div class="panel">
       <div class="panel-head"><h2>① 整体范围</h2><span>大小盘</span></div>
@@ -401,7 +426,9 @@
         · 小 2~5 / 大 7~10 → <b>×2</b>；中 6 → <b>×5</b><br>
         · 精确（无 6）：5·7 ×5，4·8 ×7，3·9 ×10，2·10 ×20<br>
         · 同数 1+1 ~ 5+5 → <b>×18</b>；不同数组合 → <b>×9</b><br>
-        · <b>每颗蛋 5% 概率为金蛋</b>，本期只要出现金蛋 → <b>返奖 ×2</b>（只翻一次）<br>
+        · <b>每颗蛋 5% 金蛋</b>，N 颗 → <b>×2<sup>N</sup></b> 累乘；连续 9 期无金蛋则下期保底<br>
+        · 连胜 N 期 → <b>×(1+0.1N)</b> 上限 ×2；断连清零，空押跳过<br>
+        · 每期随机高亮一张卡，开奖前 10 秒揭晓，押中额外 <b>+50%</b><br>
         · 点卡片即押 <b>100 币</b>，可连点加注，<b>押注不可撤销</b><br>
         · 单期净赢 ≥1000 / 5000 / 10000 → 三档烟花<br>
         <span class="warn">⚠ 虚拟游戏币模拟，不涉及真实金钱。</span>
@@ -463,13 +490,16 @@
     totalNum:$('totalNum'), rangeTag:$('rangeTag'), goldBadge:$('goldBadge'), phaseText:$('phaseText'),
     nestA:$('nestA'), nestB:$('nestB'), countA:$('countA'), countB:$('countB'),
     henA:$('henA'), henB:$('henB'), pnl:$('pnl'), winList:$('winList'), history:$('history'),
+    streak:$('streak'), highlightBanner:$('highlightBanner'),
     soundBtn:$('soundBtn'), resetBtn:$('resetBtn'),
     sumRange:$('sumRange'), sumExact:$('sumExact'), sumCombo:$('sumCombo')
   };
 
   var state = {
     coins:10000, round:1, phase:'betting', endAt:0,
-    history:[], stakes:{}, sound:true, timer:null, busy:false
+    history:[], stakes:{}, sound:true, timer:null, busy:false,
+    streak:0, sinceGold:0,
+    highlightId:null, lastHighlightId:null, highlightRevealed:false
   };
 
   /* ---------- 持久化 ---------- */
@@ -482,12 +512,15 @@
       if(typeof d.round==='number' && d.round>=1) state.round=Math.floor(d.round);
       if(Array.isArray(d.history)) state.history=d.history.slice(0,12);
       if(typeof d.sound==='boolean') state.sound=d.sound;
+      if(typeof d.streak==='number' && d.streak>=0) state.streak=Math.floor(d.streak);
+      if(typeof d.sinceGold==='number' && d.sinceGold>=0) state.sinceGold=Math.min(9,Math.floor(d.sinceGold));
     }catch(e){ /* 存储不可用时静默降级 */ }
   }
   function save(){
     try{
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
-        coins:state.coins, round:state.round, history:state.history, sound:state.sound
+        coins:state.coins, round:state.round, history:state.history, sound:state.sound,
+        streak:state.streak, sinceGold:state.sinceGold
       }));
     }catch(e){ /* 忽略 */ }
   }
@@ -676,6 +709,42 @@
     el.coins.textContent=state.coins.toLocaleString('zh-CN');
   }
 
+  /* ---------- 连胜 / 高亮卡 ---------- */
+  function renderStreak(){
+    var n=state.streak||0;
+    el.streak.textContent = n>0
+      ? ((n>=5?'⚡':'🔥')+' '+n+' 连 ×'+Math.min(1+0.1*n,2).toFixed(1))
+      : '—';
+  }
+  function pickHighlight(){
+    var ids=Object.keys(BET_MAP);
+    var pool=ids.filter(function(id){ return id!==state.lastHighlightId; });
+    return pool[Math.floor(Math.random()*pool.length)];
+  }
+  function clearHighlightUI(){
+    document.querySelectorAll('.bet.highlight').forEach(function(c){ c.classList.remove('highlight'); });
+    document.querySelectorAll('.hl-flag').forEach(function(f){ f.remove(); });
+    el.highlightBanner.classList.remove('revealed');
+    el.highlightBanner.textContent='🎯 本期高亮卡将在开奖前 10 秒揭晓 · 押中额外返 50%';
+  }
+  function revealHighlight(){
+    if(state.highlightRevealed||!state.highlightId) return;
+    state.highlightRevealed=true;
+    var b=BET_MAP[state.highlightId];
+    var card=document.querySelector('.bet[data-id="'+state.highlightId+'"]');
+    if(card){
+      card.classList.add('highlight');
+      var f=document.createElement('div');
+      f.className='hl-flag';
+      f.textContent='高亮';
+      card.appendChild(f);
+    }
+    el.highlightBanner.classList.add('revealed');
+    el.highlightBanner.textContent='🎯 本期高亮：'+b.label+' ×'+b.odds+' · 押中额外返 50%（总 ×1.5）';
+    tone(980,.09,'triangle',.045);
+    setTimeout(function(){ tone(1320,.12,'triangle',.04); },100);
+  }
+
   /* ---------- 下注交互 ---------- */
   document.addEventListener('click',function(e){
     var card=e.target.closest('.bet');
@@ -700,12 +769,17 @@
     var left=state.endAt-Date.now();
     el.clock.textContent=fmt(left);
     el.cd.textContent=fmt(left);
+    if(left<=10000 && !state.highlightRevealed) revealHighlight();
     if(left<=0){ draw(); }
   }
   function startBetting(){
     state.phase='betting';
     state.busy=false;
     state.endAt=Date.now()+ROUND_MS;
+    state.highlightId=pickHighlight();
+    state.lastHighlightId=state.highlightId;
+    state.highlightRevealed=false;
+    clearHighlightUI();
     Object.keys(BET_MAP).forEach(function(k){ BET_MAP[k].stake=0; });
     el.phaseText.innerHTML='<span class="status-chip">下注中</span><br><b id="cd">1:00</b>';
     el.cd=$('cd');
@@ -722,9 +796,10 @@
     el.rangeTag.textContent='等待开奖';
     el.rangeTag.classList.remove('hit');
     el.goldBadge.classList.remove('show');
-    el.goldBadge.textContent='🥚 金蛋 ×0 · 收益翻倍';
+    el.goldBadge.textContent='🥚 金蛋 ×0';
     el.roundNo.textContent='#'+state.round;
     refreshCards();
+    renderStreak();
     if(state.timer) clearInterval(state.timer);
     state.timer=setInterval(tick,200);
     tick();
@@ -771,32 +846,45 @@
     var total=a+b;
     var eggsA=rollEggs(a), eggsB=rollEggs(b);
     var goldCount=countGold(eggsA)+countGold(eggsB);
-    var goldMult=goldCount>0?2:1;
+    var forcedGold=false;
+    if(state.sinceGold>=9 && goldCount===0){
+      if(eggsA.length) eggsA[0]=true; else eggsB[0]=true;
+      goldCount=1;
+      forcedGold=true;
+    }
+    var goldMult=Math.pow(2,goldCount);
 
     // 锁定注单：已扣款，清空界面
     var roundStakes={};
     Object.keys(BET_MAP).forEach(function(id){ roundStakes[id]=BET_MAP[id].stake||0; });
     Object.keys(BET_MAP).forEach(function(id){ BET_MAP[id].stake=0; });
 
-    el.phaseText.innerHTML='<span class="status-chip drawing">开奖中…</span><br><span style="font-size:12px">母鸡下蛋中</span>';
+    el.phaseText.innerHTML='<span class="status-chip drawing">开奖中…</span><br><span style="font-size:12px">芦花鸡下蛋中</span>';
     clearNests();
     refreshCards();
     el.henA.classList.add('laying');
-    el.henB.classList.add('laying');
     tone(520,.08,'square',.03);
     await wait(750);
 
     fillNest(el.nestA,eggsA);
-    await wait(240);
-    fillNest(el.nestB,eggsB);
-    var ga=countGold(eggsA), gb=countGold(eggsB);
+    var ga=countGold(eggsA);
     el.countA.textContent=a+' 颗'+(ga?'（金 '+ga+'）':'');
+    tone(760,.12,'triangle',.05);
+    await wait(1100);
+
+    el.henA.classList.remove('laying');
+    el.phaseText.innerHTML='<span class="status-chip drawing">开奖中…</span><br><span style="font-size:12px">3 秒后揭晓金羽鸡</span>';
+    await wait(3000);
+
+    el.henB.classList.add('laying');
+    tone(520,.08,'square',.03);
+    await wait(750);
+    fillNest(el.nestB,eggsB);
+    var gb=countGold(eggsB);
     el.countB.textContent=b+' 颗'+(gb?'（金 '+gb+'）':'');
     tone(760,.12,'triangle',.05);
     if(goldCount>0) goldSound();
-    await wait(560);
-
-    el.henA.classList.remove('laying');
+    await wait(700);
     el.henB.classList.remove('laying');
     el.totalNum.textContent=total;
     el.totalNum.classList.remove('pop');
@@ -806,22 +894,23 @@
     el.rangeTag.textContent=rangeName;
     el.rangeTag.classList.add('hit');
     if(goldCount>0){
-      el.goldBadge.textContent='🥚 金蛋 ×'+goldCount+' · 返奖翻倍 ×2';
+      el.goldBadge.textContent='🥚 金蛋 ×'+goldCount+' · 返奖 ×'+goldMult+(forcedGold?'（保底）':'');
       el.goldBadge.classList.add('show');
     }
     el.phaseText.innerHTML='<span class="status-chip">已开奖</span><br><span style="font-size:12px">'+(RESULT_MS/1000)+' 秒后开下一期</span>';
 
-    // 结算
-    var payout=0, wins=[];
+    // 结算：先算不含连胜加成的返奖，用它判定是否延续连胜，再套连胜倍率
+    var basePayout=0, wins=[];
     Object.keys(roundStakes).forEach(function(id){
       var n=roundStakes[id];
       if(!n) return;
       var bet=BET_MAP[id];
       var card=document.querySelector('.bet[data-id="'+id+'"]');
       if(bet.test(a,b)){
-        var gain=n*UNIT*bet.odds*goldMult;
-        payout+=gain;
-        wins.push(bet.label+' ×'+bet.odds+(goldMult>1?' ×2金':'')+' +'+(n*UNIT)+'→'+gain);
+        var hl=(id===state.highlightId)?1.5:1;
+        var gain=n*UNIT*bet.odds*goldMult*hl;
+        basePayout+=gain;
+        wins.push(bet.label+' ×'+bet.odds+(goldMult>1?' ×'+goldMult+'金':'')+(hl>1?' +50%高亮':'')+' +'+(n*UNIT)+'→'+gain);
         if(card) card.classList.add('win');
       }else if(card){
         card.classList.add('lose');
@@ -829,7 +918,21 @@
     });
     var staked=0;
     Object.keys(roundStakes).forEach(function(k){ staked+=roundStakes[k]*UNIT; });
+
+    var streakMult=1;
+    if(staked>0){
+      if(basePayout>staked){
+        state.streak=(state.streak||0)+1;
+        streakMult=Math.min(1+0.1*state.streak,2);
+      }else{
+        state.streak=0;
+      }
+    }
+    renderStreak();
+    var payout=Math.round(basePayout*streakMult);
     var net=payout-staked;
+    state.sinceGold=goldCount>0?0:state.sinceGold+1;
+    if(state.sinceGold>9) state.sinceGold=9;
     state.coins+=payout;
     var fwLevel=net>=10000?3:(net>=5000?2:(net>=1000?1:0));
     if(fwLevel) fwLaunch(fwLevel);
@@ -837,7 +940,8 @@
     el.pnl.textContent=(net>=0?'+':'')+net.toLocaleString('zh-CN')+' 币'+(payout>0?'（返奖 '+payout.toLocaleString('zh-CN')+'）':'');
     el.pnl.className='pnl '+(net>0?'up':(net<0?'down':'flat'));
     var fwTag=fwLevel?'<span class="gold-pill">🎆 '+fwLevel+' 档烟花</span>':'';
-    el.winList.innerHTML = fwTag + (wins.length
+    var streakTag=streakMult>1?'<span class="gold-pill">'+(state.streak>=5?'⚡':'🔥')+' 连胜 '+state.streak+' ×'+streakMult.toFixed(1)+'</span>':'';
+    el.winList.innerHTML = fwTag+streakTag + (wins.length
       ? wins.map(function(w){ return '<span class="win-pill">'+w+'</span>'; }).join('')
       : '<span style="font-size:12px;color:#b4a894">本期无中奖选项</span>');
 
@@ -861,7 +965,7 @@
     }
     el.history.innerHTML=state.history.map(function(h,i){
       var range=h.t<=5?'小':(h.t===6?'中':'大');
-      var gold=(h.g||0)>0?' <span class="gold-pill">金'+h.g+' ×2</span>':'';
+      var gold=(h.g||0)>0?' <span class="gold-pill">金'+h.g+' ×'+Math.pow(2,h.g)+'</span>':'';
       return '<div class="hist'+(i===0?' new':'')+'">#'+h.no+'　鸡A '+h.a+' + 鸡B '+h.b+' = <b>'+h.t+'</b> '+range+gold+'</div>';
     }).join('');
   }
@@ -879,6 +983,9 @@
     state.coins=10000;
     state.round=1;
     state.history=[];
+    state.streak=0;
+    state.sinceGold=0;
+    state.lastHighlightId=null;
     Object.keys(BET_MAP).forEach(function(k){ BET_MAP[k].stake=0; });
     renderHistory();
     startBetting();
